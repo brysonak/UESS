@@ -19,8 +19,10 @@ const RAT_PACKAGES: &[&str] = &[
 
 const SPAM_LIST: &str = include_str!("spam.txt");
 
-const AUR_MALWARE_URL: &str =
-    "https://raw.githubusercontent.com/lenucksi/aur-malware-check/refs/heads/master/data/campaigns/aur-infected/packages.txt";
+const AUR_MALWARE_URLS: &[&str] = &[
+    "https://raw.githubusercontent.com/lenucksi/aur-malware-check/refs/heads/master/data/campaigns/aur-infected/packages.txt",
+    "https://raw.githubusercontent.com/lenucksi/aur-malware-check/refs/heads/master/data/campaigns/aur-infected/packages-extra.txt",
+];
 
 static AUR_REMOTE: OnceCell<Vec<String>> = OnceCell::const_new();
 
@@ -45,20 +47,24 @@ async fn aur_remote_list() -> Result<&'static Vec<String>, String> {
                 .build()
                 .map_err(|e| e.to_string())?;
 
-            let body = client
-                .get(AUR_MALWARE_URL)
-                .send()
-                .await
-                .map_err(|e| e.to_string())?
-                .text()
-                .await
-                .map_err(|e| e.to_string())?;
-
-            Ok(body
-                .lines()
-                .map(|l| l.trim().to_lowercase())
-                .filter(|l| !l.is_empty())
-                .collect())
+            let mut list = Vec::new();
+            for url in AUR_MALWARE_URLS {
+                let body = client
+                    .get(*url)
+                    .send()
+                    .await
+                    .and_then(|r| r.error_for_status())
+                    .map_err(|e| e.to_string())?
+                    .text()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                list.extend(
+                    body.lines()
+                        .map(|l| l.trim().to_lowercase())
+                        .filter(|l| !l.is_empty() && !l.starts_with('#')),
+                );
+            }
+            Ok(list)
         })
         .await
 }
@@ -94,14 +100,18 @@ pub async fn run(ctx: &Context, command: &CommandInteraction) {
         Ok(Some(kind)) => format!(
             "`{pkg}` is malicious. Type: {kind}\nIf you have this package installed on your system, please refer to [this](https://discord.com/channels/868690424506773604/868692029616582666/1517282537527971860) immediately"
         ),
-        Ok(None) => format!("`{pkg}` is not in any known malware list."),
+        Ok(None) => format!(
+            "`{pkg}` is not in any known malware list.\n-# Note: do not use this as a deciding factor on whether something is malware or not, it simply checks for *known* malware in databases. If a package seems sketchy, review the PKGBUILD yourself"
+        ),
         Err(e) => format!("Could not reach the remote malware list, only checked local lists, error: {e}"),
     };
 
     let _ = command
         .create_response(
             &ctx.http,
-            CreateInteractionResponse::Message(CreateInteractionResponseMessage::new().content(content)),
+            CreateInteractionResponse::Message(
+                CreateInteractionResponseMessage::new().content(content),
+            ),
         )
         .await;
 }
