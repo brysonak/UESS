@@ -8,7 +8,7 @@ use std::time::Duration;
 
 const API: &str = "https://wiki.archlinux.org/api.php";
 const PAGE_BASE: &str = "https://wiki.archlinux.org/title";
-// yoohoo! Arch wiki! 
+// yoohoo! Arch wiki!
 const USER_AGENT: &str = "UESS-bot (https://github.com/brysonak/UESS)";
 const MAX_SUMMARY: usize = 1000;
 
@@ -69,17 +69,76 @@ fn strip_tags(html: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+// from: https://wiki.archlinux.org/title/Category:Languages. If somehow, some new lang appears, this will break (but I doubt that will happen ;)
+const TRANSLATIONS: &[&str] = &[
+    "العربية",
+    "বাংলা",
+    "Bosanski",
+    "Български",
+    "粵語",
+    "Català",
+    "文言文",
+    "简体中文",
+    "正體中文",
+    "Hrvatski",
+    "Čeština",
+    "Dansk",
+    "Nederlands",
+    "Esperanto",
+    "Suomi",
+    "Français",
+    "Deutsch",
+    "Ελληνικά",
+    "עברית",
+    "Magyar",
+    "Bahasa Indonesia",
+    "Italiano",
+    "日本語",
+    "한국어",
+    "Lietuvių",
+    "Norsk Bokmål",
+    "فارسی",
+    "Polski",
+    "Português",
+    "Română",
+    "Русский",
+    "Српски",
+    "Slovenčina",
+    "Español",
+    "Svenska",
+    "Тоҷикӣ",
+    "ไทย",
+    "Türkçe",
+    "Українська",
+    "Tiếng Việt",
+    "Runa simi",
+];
+
+fn is_english(title: &str) -> bool {
+    !TRANSLATIONS
+        .iter()
+        .any(|lang| title.ends_with(&format!(" ({lang})")))
+}
+
 fn first_paragraph(html: &str) -> Option<String> {
-    html.split("<p").skip(1).find_map(|chunk| {
-        let body = chunk.strip_prefix('>').or_else(|| {
-            chunk
-                .strip_prefix(' ')
-                .and_then(|c| c.split_once('>'))
-                .map(|(_, b)| b)
-        })?;
-        let text = strip_tags(body.split("</p>").next()?);
-        (!text.is_empty()).then_some(text)
-    })
+    let mut depth = 0;
+    let mut rest = html;
+    while let Some(i) = rest.find('<') {
+        rest = &rest[i..];
+        if rest.starts_with("<div") {
+            depth += 1;
+        } else if rest.starts_with("</div") {
+            depth -= 1;
+        } else if depth <= 1 && (rest.starts_with("<p>") || rest.starts_with("<p ")) {
+            let body = &rest[rest.find('>')? + 1..];
+            let text = strip_tags(body.split("</p>").next()?);
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+        rest = &rest[1..];
+    }
+    None
 }
 
 fn truncate(s: String) -> String {
@@ -123,7 +182,7 @@ async fn lookup(term: &str, case_sensitive: bool) -> Result<Option<(String, Stri
             ("action", "query"),
             ("list", "search"),
             ("srsearch", term),
-            ("srlimit", "10"),
+            ("srlimit", "50"),
             ("srprop", ""),
             ("format", "json"),
             ("formatversion", "2"),
@@ -135,7 +194,9 @@ async fn lookup(term: &str, case_sensitive: bool) -> Result<Option<(String, Stri
         .as_array()
         .map(|a| {
             a.iter()
-                .filter_map(|r| r["title"].as_str().map(String::from))
+                .filter_map(|r| r["title"].as_str())
+                .filter(|t| is_english(t))
+                .map(String::from)
                 .collect()
         })
         .unwrap_or_default();
@@ -213,7 +274,7 @@ mod tests {
 
     #[test]
     fn self_check() {
-        let html = r#"<div class="mw-parser-output"><div><strong>Related articles</strong></div><pre>x</pre><p></p><p class="a"><a href="/title/Pacman">pacman</a> is the &quot;package manager&quot; &amp; more.
+        let html = r#"<div class="mw-parser-output"><div class="archwiki-template-box"><p><strong>Related articles</strong></p><ul><li>x</li></ul></div><pre>x</pre><p></p><p class="a"><a href="/title/Pacman">pacman</a> is the &quot;package manager&quot; &amp; more.
 </p><p>second</p></div>"#;
         assert_eq!(
             first_paragraph(html).as_deref(),
@@ -224,5 +285,9 @@ mod tests {
         assert_eq!(pick_title(&titles, "nvidia", false), Some("NVIDIA"));
         assert_eq!(pick_title(&titles, "nvidia", true), None);
         assert_eq!(pick_title(&titles, "Tips", true), Some("NVIDIA/Tips"));
+
+        assert!(is_english("Dell XPS 13 (9360)"));
+        assert!(!is_english("Pacman (Español)"));
+        assert!(!is_english("NVIDIA/Tips (简体中文)"));
     }
 }
