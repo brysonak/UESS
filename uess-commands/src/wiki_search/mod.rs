@@ -120,7 +120,15 @@ fn is_english(title: &str) -> bool {
         .any(|lang| title.ends_with(&format!(" ({lang})")))
 }
 
+// This is a really shitty "fix," if something else breaks, just switch to using that scraper crate
+fn is_scope_note(text: &str) -> bool {
+    ["This article", "This page"]
+        .iter()
+        .any(|p| text.starts_with(p))
+}
+
 fn first_paragraph(html: &str) -> Option<String> {
+    let mut fallback = None;
     let mut depth = 0;
     let mut rest = html;
     while let Some(i) = rest.find('<') {
@@ -132,13 +140,15 @@ fn first_paragraph(html: &str) -> Option<String> {
         } else if depth <= 1 && (rest.starts_with("<p>") || rest.starts_with("<p ")) {
             let body = &rest[rest.find('>')? + 1..];
             let text = strip_tags(body.split("</p>").next()?);
-            if !text.is_empty() {
+            if is_scope_note(&text) {
+                fallback.get_or_insert(text);
+            } else if !text.is_empty() {
                 return Some(text);
             }
         }
         rest = &rest[1..];
     }
-    None
+    fallback
 }
 
 fn truncate(s: String) -> String {
@@ -274,7 +284,7 @@ mod tests {
 
     #[test]
     fn self_check() {
-        let html = r#"<div class="mw-parser-output"><div class="archwiki-template-box"><p><strong>Related articles</strong></p><ul><li>x</li></ul></div><pre>x</pre><p></p><p class="a"><a href="/title/Pacman">pacman</a> is the &quot;package manager&quot; &amp; more.
+        let html = r#"<div class="mw-parser-output"><div class="archwiki-template-box"><p><strong>Related articles</strong></p><ul><li>x</li></ul></div><pre>x</pre><p></p><p>This article discusses variables.</p><p class="a"><a href="/title/Pacman">pacman</a> is the &quot;package manager&quot; &amp; more.
 </p><p>second</p></div>"#;
         assert_eq!(
             first_paragraph(html).as_deref(),
@@ -285,6 +295,11 @@ mod tests {
         assert_eq!(pick_title(&titles, "nvidia", false), Some("NVIDIA"));
         assert_eq!(pick_title(&titles, "nvidia", true), None);
         assert_eq!(pick_title(&titles, "Tips", true), Some("NVIDIA/Tips"));
+
+        assert_eq!(
+            first_paragraph("<p>This page is a stub.</p>").as_deref(),
+            Some("This page is a stub.")
+        );
 
         assert!(is_english("Dell XPS 13 (9360)"));
         assert!(!is_english("Pacman (Español)"));
